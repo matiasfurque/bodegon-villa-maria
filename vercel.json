@@ -1,7 +1,0 @@
-{
-  "git": {
-    "deploymentEnabled": {
-      "feature/operation-simulator": false
-    }
-  }
-}

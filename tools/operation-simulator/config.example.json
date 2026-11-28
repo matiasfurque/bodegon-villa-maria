@@ -1,0 +1,120 @@
+{
+  "start": "09:00",
+  "end": "22:00",
+  "timeZone": "America/Argentina/Buenos_Aires",
+  "maxTables": 3,
+  "maxAttentions": 30,
+  "productsPerOrder": [
+    1,
+    4
+  ],
+  "reuseMinutes": [
+    8,
+    20
+  ],
+  "preparationMinutes": [
+    10,
+    35
+  ],
+  "stayMinutes": [
+    15,
+    40
+  ],
+  "activity": 1,
+  "seed": 20261128,
+  "maxRuntimeSeconds": 10,
+  "allowedTestOrigins": [
+    "http://localhost:3000"
+  ],
+  "paymentWeights": {
+    "Efectivo": 3,
+    "Tarjeta": 4,
+    "Transferencia": 3
+  },
+  "shifts": [
+    {
+      "name": "Desayuno",
+      "start": "09:00",
+      "end": "11:00",
+      "arrivalMinutes": [
+        10,
+        25
+      ],
+      "categories": [
+        "Cafe",
+        "Mate y te",
+        "Dulce"
+      ],
+      "includeProducts": [],
+      "excludeProducts": [],
+      "productWeights": {}
+    },
+    {
+      "name": "Consumos ligeros",
+      "start": "11:00",
+      "end": "12:00",
+      "arrivalMinutes": [
+        12,
+        24
+      ],
+      "categories": [
+        "Entradas",
+        "Bebidas"
+      ],
+      "includeProducts": [],
+      "excludeProducts": [],
+      "productWeights": {}
+    },
+    {
+      "name": "Almuerzo",
+      "start": "12:00",
+      "end": "15:00",
+      "arrivalMinutes": [
+        5,
+        15
+      ],
+      "categories": [
+        "Principales",
+        "Bebidas",
+        "Postres"
+      ],
+      "includeProducts": [],
+      "excludeProducts": [],
+      "productWeights": {}
+    },
+    {
+      "name": "Merienda",
+      "start": "15:00",
+      "end": "19:00",
+      "arrivalMinutes": [
+        9,
+        25
+      ],
+      "categories": [
+        "Cafe",
+        "Dulce",
+        "Frapes y licuados"
+      ],
+      "includeProducts": [],
+      "excludeProducts": [],
+      "productWeights": {}
+    },
+    {
+      "name": "Cena",
+      "start": "19:00",
+      "end": "22:00",
+      "arrivalMinutes": [
+        7,
+        18
+      ],
+      "categories": [
+        "Entradas",
+        "Principales",
+        "Bebidas"
+      ],
+      "includeProducts": [],
+      "excludeProducts": [],
+      "productWeights": {}
+    }
+  ]
+}

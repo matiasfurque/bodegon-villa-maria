@@ -1,0 +1,17 @@
+{
+  "name": "bvm-operation-simulator",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node run.mts",
+    "test": "playwright test --workers=1",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3"
+  }
+}
