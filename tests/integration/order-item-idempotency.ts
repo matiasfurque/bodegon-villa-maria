@@ -6,6 +6,8 @@ import { CODES } from "../../src/lib/normalized";
 import { tableService } from "../../src/modules/tables/table.service";
 import { orderService } from "../../src/modules/orders/order.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "127.0.0.1" || target.port !== "55432" ||
     target.pathname !== "/bvm_item_idempotency_20261028" || target.username !== "bvm_test") {
@@ -103,7 +105,7 @@ async function main() {
 
     for (const [from, to] of [[CODES.cocina.pendiente, CODES.cocina.enPreparacion],
       [CODES.cocina.enPreparacion, CODES.cocina.listo]]) {
-      const update = await orderService.update(pedidoId, { estadoCocina: to, estadoCocinaEsperado: from,
+      const update = await updateWithAllPermissions(pedidoId, { estadoCocina: to, estadoCocinaEsperado: from,
         atencionToken: token,
         ...(to === CODES.cocina.listo ? { revisionContenidoEsperada: (await db.pedido.findUniqueOrThrow({ where: { id: pedidoId } })).revisionContenido } : {}) });
       assert.ok("updated" in update);

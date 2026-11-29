@@ -11,6 +11,8 @@ import { accountService } from "../../src/modules/accounts/account.service";
 import { orderService } from "../../src/modules/orders/order.service";
 import { tableService } from "../../src/modules/tables/table.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "127.0.0.1" || target.port !== "55433" ||
     target.username !== "bvm_test" || target.pathname !== "/bvm_attention_isolation_20261028") {
@@ -79,7 +81,7 @@ async function main() {
 
     let expectedKitchen: string = CODES.cocina.pendiente;
     for (const next of [CODES.cocina.enPreparacion, CODES.cocina.listo, CODES.cocina.entregado]) {
-      const result = await orderService.update(orderA.id, { atencionToken: tokenA,
+      const result = await updateWithAllPermissions(orderA.id, { atencionToken: tokenA,
         estadoCocina: next, estadoCocinaEsperado: expectedKitchen,
         ...(next === CODES.cocina.listo ? { revisionContenidoEsperada: 0 } : {}) });
       assert.ok("updated" in result);

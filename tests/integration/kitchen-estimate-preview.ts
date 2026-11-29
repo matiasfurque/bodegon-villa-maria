@@ -6,6 +6,8 @@ import { CODES } from "../../src/lib/normalized";
 import { tableService } from "../../src/modules/tables/table.service";
 import { orderService } from "../../src/modules/orders/order.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "ep-red-firefly-b66wa6kt.c-2.sa-east-1.aws.neon.tech" ||
     target.pathname !== "/bvm_preview" || target.username !== "bvm_preview_owner") {
@@ -41,7 +43,7 @@ async function main() {
     }
 
     const firstId = await newOrder();
-    const started = await orderService.update(firstId, { atencionToken: token,
+    const started = await updateWithAllPermissions(firstId, { atencionToken: token,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente,
       preparacionEstimadaMinutos: 15 });
     assert.ok("updated" in started);
@@ -50,7 +52,7 @@ async function main() {
     assert.ok(firstStored.preparacionIniciadaEn);
     assert.equal(firstStored.preparacionFinalizadaEn, null);
 
-    const edit = (minutes: number) => orderService.update(firstId, { atencionToken: token,
+    const edit = (minutes: number) => updateWithAllPermissions(firstId, { atencionToken: token,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.enPreparacion,
       preparacionEstimadaMinutos: minutes, preparacionEstimadaMinutosEsperados: 15 });
     const edits = await Promise.all([edit(20), edit(30)]);
@@ -60,7 +62,7 @@ async function main() {
     assert.deepEqual(editedStored.preparacionIniciadaEn, firstStored.preparacionIniciadaEn);
     assert.ok([20, 30].includes(editedStored.preparacionEstimadaMinutos!));
 
-    const ready = await orderService.update(firstId, { atencionToken: token,
+    const ready = await updateWithAllPermissions(firstId, { atencionToken: token,
       estadoCocina: CODES.cocina.listo, estadoCocinaEsperado: CODES.cocina.enPreparacion,
       revisionContenidoEsperada: 0 });
     assert.ok("updated" in ready);
@@ -69,7 +71,7 @@ async function main() {
     assert.ok(readyStored.preparacionFinalizadaEn >= readyStored.preparacionIniciadaEn!);
 
     const secondId = await newOrder();
-    const start = (minutes: number) => orderService.update(secondId, { atencionToken: token,
+    const start = (minutes: number) => updateWithAllPermissions(secondId, { atencionToken: token,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente,
       preparacionEstimadaMinutos: minutes });
     const starts = await Promise.all([start(10), start(30)]);

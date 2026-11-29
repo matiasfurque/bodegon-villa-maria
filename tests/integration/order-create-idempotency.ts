@@ -7,6 +7,8 @@ import { tableService } from "../../src/modules/tables/table.service";
 import { orderService } from "../../src/modules/orders/order.service";
 import { accountService } from "../../src/modules/accounts/account.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "127.0.0.1" || target.port !== "55432" ||
     target.pathname !== "/bvm_order_idempotency_20261028" || target.username !== "bvm_test") {
@@ -140,7 +142,7 @@ async function main() {
     const closedOrder = orderOf(await orderService.create(closedInput));
     let expected: string = CODES.cocina.pendiente;
     for (const next of [CODES.cocina.enPreparacion, CODES.cocina.listo, CODES.cocina.entregado]) {
-      const updated = await orderService.update(closedOrder.id, {
+      const updated = await updateWithAllPermissions(closedOrder.id, {
         estadoCocina: next, estadoCocinaEsperado: expected, atencionToken: closedMesa.atencionToken,
         ...(next === CODES.cocina.listo ? { revisionContenidoEsperada: (await db.pedido.findUniqueOrThrow({ where: { id: closedOrder.id } })).revisionContenido } : {})
       });

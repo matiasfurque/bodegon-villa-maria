@@ -1,14 +1,45 @@
 import { chromium, type APIResponse, type BrowserContext, type Page } from "@playwright/test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { allowedTestOrigin, testOrigin } from "./restaurant.mts";
+
+const simulatorPreview = "https://bodegon-villa-maria-git-feature-o-d2cffd-matiasfurques-projects.vercel.app";
 
 export function previewOrigin(value: string, verified: string, allowed: string[]) {
   const origin = allowedTestOrigin(value, allowed);
-  const url = new URL(origin);
-  if (origin !== verified || url.protocol !== "https:" || url.port ||
-      !/^bodegon-villa-maria-[a-z0-9]+-matiasfurques-projects\.vercel\.app$/.test(url.hostname)) {
-    throw new Error("Se requiere el origen exacto de un despliegue de Preview cuyo destino Neon fue verificado.");
+  if (origin !== verified || origin !== simulatorPreview) {
+    throw new Error("La inspección requiere el origen exacto de la Preview verificada del simulador.");
   }
   return origin;
+}
+
+export function immutablePreview(deployment: Record<string, unknown>, expectedCommit: string) {
+  const meta = shape(deployment.meta);
+  if (!/^[a-f0-9]{40}$/.test(expectedCommit) || meta.githubCommitSha !== expectedCommit ||
+      meta.githubCommitRef !== "feature/operation-simulator" || meta.githubOrg !== "matiasfurque" ||
+      meta.githubRepo !== "bodegon-villa-maria" || deployment.projectId !== "prj_eLaA3TUJ1p1A6ljGXFZjB4l31mnA" ||
+      deployment.ownerId !== "team_faIIg7pVDzFTnUWcg5Kh2zOf" || deployment.target !== null ||
+      deployment.readyState !== "READY" || typeof deployment.url !== "string" ||
+      !/^bodegon-villa-maria-[a-z0-9]+-matiasfurques-projects\.vercel\.app$/.test(deployment.url)) {
+    throw new PreviewAccessError("El despliegue no coincide con la Preview, la rama y el commit esperados.");
+  }
+  return `https://${deployment.url}`;
+}
+
+export async function resolveSimulatorDeployment(expectedCommit: string) {
+  const path = "/v13/deployments/" + new URL(simulatorPreview).hostname;
+  const args = ["--offline", "vercel", "api", path, "--scope", "matiasfurques-projects", "--raw"];
+  const env = { ...process.env };
+  for (const key of ["BVM_SIM_WAITER_PASSWORD", "BVM_SIM_COOK_PASSWORD", "DATABASE_URL", "DIRECT_URL", "AUTH_SECRET", "VERCEL_OIDC_TOKEN"]) delete env[key];
+  try {
+    // Only fixed CLI arguments reach cmd.exe. Never pass credentials on the command line.
+    const windows = process.platform === "win32";
+    const { stdout } = await promisify(execFile)(windows ? "cmd.exe" : "npx",
+      windows ? ["/d", "/c", "npx.cmd", ...args] : args, { env, timeout: 45_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    return immutablePreview(shape(JSON.parse(stdout)), expectedCommit);
+  } catch {
+    throw new PreviewAccessError("No se pudo verificar el despliegue de esta rama y commit con la CLI de Vercel.");
+  }
 }
 
 export function requestAllowed(origin: string, url: URL, method: string, permit?: { method: string; path: string }) {

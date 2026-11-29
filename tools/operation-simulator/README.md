@@ -35,24 +35,23 @@ Para una futura ejecución sobre Preview, la parada ordenada dejaría de abrir m
 
 ## Inspección en Vercel Preview
 
-Verificá en Vercel el origen exacto de un despliegue inmutable de Preview y confirmá que su `DATABASE_URL` efectiva apunte al proyecto Neon de prueba y a `bvm_preview`. El alcance Preview de una variable no demuestra el destino de su valor. La confirmación de este paso se hace fuera del simulador.
+Verificá la configuración de Preview de la rama feature/operation-simulator en Vercel y confirmá que su `DATABASE_URL` efectiva apunte al proyecto Neon de prueba y a `bvm_preview`. El alcance Preview de una variable no demuestra el destino de su valor. La confirmación de este paso se hace fuera del simulador.
 
-Agregá el origen verificado a `allowedTestOrigins` en una copia de la configuración y asignalo a `BVM_SIM_ORIGIN` y `BVM_SIM_VERIFIED_PREVIEW_ORIGIN`. El segundo valor declara una verificación previa, no realiza una auditoría de Vercel. Para la inspección, usá un `maxRuntimeSeconds` suficiente para dos logins y la carga del panel, por ejemplo 90 segundos.
+El lanzador configura el alias autorizado de la rama, obtiene el commit del worktree y reserva 90 segundos para la inspección en navegador.
 
 Inyectá las credenciales ficticias `BVM_SIM_WAITER_USER`, `BVM_SIM_WAITER_PASSWORD`, `BVM_SIM_COOK_USER` y `BVM_SIM_COOK_PASSWORD` en el entorno del proceso mediante tu gestor local de secretos. Conservá esos valores fuera del JSON, el historial de comandos y Git.
 
-En la raíz del proyecto enlazado a Vercel, comprobá la sesión con `npx vercel whoami`. Si falta, ejecutá `npx vercel login` y completá el inicio de sesión en el navegador. La raíz enlazada debe corresponder a `bodegon-villa-maria` del equipo `matiasfurques-projects`.
-
-Desde el directorio del simulador, apuntá `--cwd` a esa raíz enlazada y pasá una ruta absoluta a `run.mts`. La CLI pasa el OIDC de Development al proceso sin escribir un archivo de entorno:
+En la raíz del proyecto enlazado a Vercel, comprobá la sesión con `npx vercel whoami`. Si falta, ejecutá `npx vercel login`. El lanzador para PowerShell 7.2 o superior verifica el enlace, pide las contraseñas en avisos enmascarados si faltan y usa una carpeta temporal fuera del repositorio:
 
 ~~~powershell
-npx playwright install chromium
-$entry = (Resolve-Path ./run.mts).Path
-$config = (Resolve-Path ./config.preview.json).Path
-npx vercel --cwd <raíz-enlazada> env run -- node $entry --inspect --config $config
+$root = (Get-Location).Path  # Ejecutar desde el repositorio enlazado a Vercel.
+$sim = Join-Path $root '.worktrees\operation-simulator\tools\operation-simulator'
+& (Join-Path $sim 'inspect-preview.ps1') -LinkedRoot $root
 ~~~
 
-El simulador agrega `x-vercel-trusted-oidc-idp-token` después de comprobar el origen de cada solicitud. Evitá ejecutar esta inspección con trazas de red o depuración de Playwright activadas. En Trusted Sources, el acceso predeterminado del mismo proyecto permite Development → Preview. Si la regla fue personalizada, revisala en el panel antes de solicitar cualquier cambio. `vercel curl` puede crear un secreto de Automation Bypass si no existe, por lo que el flujo usa OIDC.
+El lanzador ejecuta `vercel env run --environment=preview --git-branch=feature/operation-simulator -- node ... --inspect` con un enlace temporal, separado de los `.env` locales. Vercel omite los secretos remotos y entrega un OIDC de Development para autenticar el proceso local ante Trusted Sources. El simulador usa solo HTTP sobre el origen exacto del despliegue verificado. No usa Prisma ni abre una conexión PostgreSQL. El encabezado OIDC se agrega únicamente después de verificar el origen. Evitá ejecutar con trazas de red o depuración de Playwright.
+
+Antes del login, el inspector consulta el alias fijo de la rama mediante la CLI autenticada de Vercel. Comprueba equipo, proyecto, repositorio, rama, commit local, entorno Preview y estado READY. El navegador queda fijado al host inmutable devuelto, aunque luego cambie el alias. El lanzador no publica cambios y el archivo `STOP` se sigue buscando en el directorio del simulador.
 
 
 El programa abre dos contextos independientes. La única solicitud POST permitida por contexto es su inicio de sesión con el formulario. Luego visita Operaciones y Cocina. Lista mesas que el panel muestra libres, lee los nombres y categorías del selector vendible y consulta los estados y medios de pago en la respuesta de catálogo que el propio panel carga. Si no hay mesa libre, el selector de productos no se inspecciona. Las redirecciones se bloquean, incluso si permanecen en el mismo origen. Si Vercel rechaza el OIDC, el proceso detiene la inspección y cierra ambos contextos.
@@ -64,3 +63,9 @@ Para repetir la prueba con navegador contra el servidor ficticio incluido, confi
 `circuit.mts` prepara una sola atención con una mesa reservada, un producto del selector, una estimación y un medio de pago habilitado. Valida el estado de la mesa y la revisión de la comanda, limita cada solicitud de escritura prevista a un solo envío y registra los identificadores de mesa, pedido y cuenta para reconciliar un resultado incierto. Un cambio de contenido o una respuesta incierta detiene el recorrido. El cierre usa el formulario interno de la aplicación.
 
 El CLI sigue rechazando `--execute`. Para autorizar la primera ejecución hay que confirmar el aislamiento del despliegue, completar la inspección en vivo, reservar una mesa que nadie más use y habilitar un punto de entrada explícito para una sola atención. La reserva es operativa y no constituye un bloqueo de aplicación contra un tercero que use las mismas credenciales.
+
+## Recuperar las cuentas ficticias de Preview
+
+La aplicación cuenta con recuperación por correo y edición administrativa de usuarios. Las cuentas `empleado` y `cocinero` de `bvm_preview` no tienen correo, y la Preview del simulador no tiene servicio de correo configurado. El seed general carga catálogos y usuarios con claves de ejemplo y conserva las claves de usuarios existentes, por lo que no sirve para rotar estas dos cuentas.
+
+Con autorización expresa, el procedimiento propuesto es verificar el proyecto Neon `summer-king-65422922`, la rama `br-mute-surf-b6o5vdg8`, el endpoint directo esperado y la base devuelta por `current_database()`. Después, en una transacción verificar exactamente las dos cuentas activas y sus roles, generar claves únicas y fuertes, aplicar el PBKDF2 de la aplicación a cada una y actualizar solo sus dos `passwordHash`. Si algún control falla o la cantidad de filas cambia, revertir. Las claves se usan en memoria para la inspección o se entregan por un mecanismo local protegido. Las dos cuentas de demostración ya tienen credenciales protegidas mediante DPAPI. Una nueva rotación requiere autorización específica.

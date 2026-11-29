@@ -10,7 +10,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const { id } = await params;
   const data = await request.json();
   try {
-    const result = await orderService.update(Number(id), data);
+    const result = await orderService.update(auth.permissions, Number(id), data);
 
     if ("error" in result) return json({ error: result.error }, result.status);
     return json(serializeOrder(result.updated));

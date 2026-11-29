@@ -7,6 +7,8 @@ import { tableService } from "../../src/modules/tables/table.service";
 import { orderService } from "../../src/modules/orders/order.service";
 import { accountService, CloseAccountError } from "../../src/modules/accounts/account.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "127.0.0.1" || target.port !== "55432" ||
     target.pathname !== "/bvm_attention_race_20261027" || target.username !== "bvm_test") {
@@ -75,7 +77,7 @@ async function main() {
     try {
       let expected: string = CODES.cocina.pendiente;
       for (const next of [CODES.cocina.enPreparacion, CODES.cocina.listo, CODES.cocina.entregado]) {
-        const result = await orderService.update(pedidoA, { estadoCocina: next, estadoCocinaEsperado: expected,
+        const result = await updateWithAllPermissions(pedidoA, { estadoCocina: next, estadoCocinaEsperado: expected,
           atencionToken: tokenA,
           ...(next === CODES.cocina.listo ? { revisionContenidoEsperada: (await db.pedido.findUniqueOrThrow({ where: { id: pedidoA } })).revisionContenido } : {}) });
         assert.ok("updated" in result);
@@ -141,7 +143,7 @@ async function main() {
       await expectConflict(() => accountService.close(closeInput));
       expectOrderConflict(await orderService.addItem(pedidoA, { productoId: product.id, atencionToken: tokenA, solicitudId: randomUUID() }));
       expectOrderConflict(await orderService.cancelItem(first.pedido.items[0].id, { motivo: "Antiguo", atencionToken: tokenA }));
-      expectOrderConflict(await orderService.update(pedidoA, { observacion: "Antigua", atencionToken: tokenA }));
+      expectOrderConflict(await updateWithAllPermissions(pedidoA, { observacion: "Antigua", atencionToken: tokenA }));
       const currentB = await db.mesa.findUniqueOrThrow({ where: { id: mesaId } });
       assert.equal(currentB.atencionToken, tokenB);
       assert.equal(currentB.revision, revisionA + 2);

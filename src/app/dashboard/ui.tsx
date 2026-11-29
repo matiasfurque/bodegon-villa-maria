@@ -13,6 +13,8 @@ import { DEFAULT_PREPARATION_ESTIMATE_MINUTES, PREPARATION_ESTIMATE_OPTIONS, val
 import { formatKitchenClock, kitchenTiming } from "./kitchen-time";
 import { addKitchenStartPreview, canApplyKitchenStartResponse, kitchenStartPreviewTiming, removeKitchenStartPreview, visibleKitchenStartPreview } from "./kitchen-start-preview";
 import type { KitchenStartPreview } from "./kitchen-start-preview";
+import { KitchenTransitionButton } from "./kitchen-transition-button";
+import { kitchenCodes } from "@/modules/orders/kitchen-workflow";
 
 type Role = { id: number; nombre: string };
 type PermissionCode = "inicio.ver" | "operaciones.gestionar" | "cocina.gestionar" | "productos.gestionar" | "usuarios.gestionar" | "reportes.ver" | "historial.ver";
@@ -1083,8 +1085,7 @@ export default function DashboardClient({ user }: { user: AuthUser }) {
               {kitchenOrders.map((pedido) => {
                 const activeItems = pedido.items.filter((item) => !item.anulado);
                 const totalItems = activeItems.reduce((sum, item) => sum + item.cantidad, 0);
-                const currentIndex = catalogs.cocinaEstados.findIndex((estado) => estado.nombre === pedido.estadoCocina);
-                const nextStatus = catalogs.cocinaEstados[Math.min(Math.max(currentIndex, 0) + 1, Math.max(catalogs.cocinaEstados.length - 1, 0))];
+                const currentCode = pedido.estadoCocinaCodigo ?? catalogs.cocinaEstados.find((estado) => estado.nombre === pedido.estadoCocina)?.codigo;
                 const reviewedRevision = reviewedKitchenRevisions[pedido.id];
                 const needsReview = reviewedRevision !== undefined && reviewedRevision !== pedido.revisionContenido;
                 const readyBlocked = reviewedRevision === undefined || needsReview;
@@ -1204,29 +1205,12 @@ export default function DashboardClient({ user }: { user: AuthUser }) {
                       </div>
                     )}
 
-                    <div className="kitchen-actions">
-                      {catalogs.cocinaEstados.map((estado) => (
-                        <button
-                          className={`btn ${pedido.estadoCocina === estado.nombre ? "primary" : ""}`}
-                          disabled={startPending || pedido.estadoCocina === estado.nombre || (estado.nombre === "Listo" && readyBlocked) || (pending && estado.nombre === "En preparacion" && !estimateValid)}
-                          key={estado.codigo}
-                          type="button"
-                          onClick={() => updateKitchenStatus(pedido.id, estado.codigo, pedido.estadoCocinaCodigo || pedido.estadoCocina, pedido.atencionToken,
-                            { ...(estado.nombre === "Listo" ? { revisionContenidoEsperada: reviewedRevision } : {}), ...(pending && estado.nombre === "En preparacion" ? estimateOptions : {}) },
-                            pending && estado.nombre === "En preparacion")}
-                        >
-                          {estado.nombre}
-                        </button>
-                      ))}
-                    </div>
-
-                    {nextStatus && pedido.estadoCocina !== nextStatus.nombre && nextStatus.visibleCocina && (
-                      <button className="btn primary kitchen-next" type="button" disabled={startPending || (nextStatus.nombre === "Listo" && readyBlocked) || (pending && nextStatus.nombre === "En preparacion" && !estimateValid)} onClick={() => updateKitchenStatus(pedido.id, nextStatus.codigo, pedido.estadoCocinaCodigo || pedido.estadoCocina, pedido.atencionToken,
-                        { ...(nextStatus.nombre === "Listo" ? { revisionContenidoEsperada: reviewedRevision } : {}), ...(pending && nextStatus.nombre === "En preparacion" ? estimateOptions : {}) },
-                        pending && nextStatus.nombre === "En preparacion")}>
-                        Pasar a {nextStatus.nombre}
-                      </button>
-                    )}
+                    {currentCode && <KitchenTransitionButton current={currentCode} states={catalogs.cocinaEstados} permissions={permissionSet}
+                      startPending={startPending} estimateValid={estimateValid} readyBlocked={readyBlocked}
+                      onTransition={(target) => updateKitchenStatus(pedido.id, target, currentCode, pedido.atencionToken,
+                        { ...(target === kitchenCodes.listo ? { revisionContenidoEsperada: reviewedRevision } : {}),
+                          ...(target === kitchenCodes.enPreparacion ? estimateOptions : {}) },
+                        target === kitchenCodes.enPreparacion)} />}
                   </article>
                 );
               })}

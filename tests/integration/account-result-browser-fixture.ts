@@ -4,6 +4,8 @@ import { PrismaClient } from "@prisma/client";
 import { CODES } from "../../src/lib/normalized";
 import { orderService } from "../../src/modules/orders/order.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "127.0.0.1" || target.port !== "55432" ||
     target.pathname !== "/bvm_account_result_20261028" || target.username !== "bvm_test") {
@@ -27,7 +29,7 @@ async function main() {
     assert.ok("pedido" in created && created.pedido);
     let expected: string = CODES.cocina.pendiente;
     for (const next of [CODES.cocina.enPreparacion, CODES.cocina.listo, CODES.cocina.entregado]) {
-      const changed = await orderService.update(created.pedido.id,
+      const changed = await updateWithAllPermissions(created.pedido.id,
         { estadoCocina: next, estadoCocinaEsperado: expected, atencionToken: mesa.atencionToken,
           ...(next === CODES.cocina.listo ? { revisionContenidoEsperada: (await db.pedido.findUniqueOrThrow({ where: { id: created.pedido.id } })).revisionContenido } : {}) });
       assert.ok("updated" in changed);

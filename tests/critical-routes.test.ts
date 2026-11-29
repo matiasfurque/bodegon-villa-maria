@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     $transaction: vi.fn(),
+    user: { findFirst: vi.fn() },
     mesa: { findUnique: vi.fn(), create: vi.fn() },
     pedido: { findMany: vi.fn() },
     mesaEstado: { findFirstOrThrow: vi.fn() },
@@ -16,14 +17,9 @@ const { prismaMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/api", () => ({
-  json: (data: unknown, status = 200) => Response.json(data, { status }),
-  requirePermission: async () => ({ error: null, session: { userId: 7 } }),
-  requireAnyPermission: async () => ({ error: null, session: { userId: 7 } }),
-  requireSession: () => ({ error: null, session: { userId: 7 } })
-}));
 
 import { CODES } from "@/lib/normalized";
+import { createSessionCookie } from "@/lib/auth";
 import { PATCH as changeKitchenStatus } from "@/app/api/pedidos/[id]/route";
 import { DELETE as annulItem } from "@/app/api/pedidos/items/[id]/route";
 import { PATCH as updateMesa, DELETE as closeMesa } from "@/app/api/mesas/[id]/route";
@@ -33,6 +29,8 @@ import { GET as listPedidos, POST as createPedido } from "@/app/api/pedidos/rout
 import { GET as getConsumos } from "@/app/api/consumos/route";
 import { POST as addItem } from "@/app/api/pedidos/[id]/items/route";
 import { orderService } from "@/modules/orders/order.service";
+
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
 
 const mesaOcupada = { id: 2, codigo: CODES.mesa.ocupada, nombre: "Ocupada", permitePedido: true, liberaMesa: false };
 const mesaLibre = { id: 1, codigo: CODES.mesa.libre, nombre: "Libre", permitePedido: false, liberaMesa: true };
@@ -54,14 +52,19 @@ function kitchen(code: string) {
   return state;
 }
 
-function request(body: Record<string, unknown>): NextRequest {
+function request(body: Record<string, unknown>, session: "valid" | "missing" | "invalid" = "valid"): NextRequest {
   const orderMutation = "estadoCocina" in body || "motivo" in body || "productoId" in body ||
     ("mesaId" in body && "items" in body);
-  return { json: async () => orderMutation
+  const value = session === "valid" ? createSessionCookie({ id: 7, usuario: "fixture" }) : "invalida";
+  return { cookies: { get: () => session === "missing" ? undefined : { value } }, json: async () => orderMutation
     ? { atencionToken: orderToken,
       ...("productoId" in body ? { solicitudId: itemRequestId } : {}),
       ...("mesaId" in body && "items" in body ? { solicitudId: orderRequestId } : {}), ...body }
     : body } as unknown as NextRequest;
+}
+
+function getRequest(path: string): NextRequest {
+  return { ...request({}), nextUrl: new URL(path, "http://localhost") } as NextRequest;
 }
 
 function params(id: number) {
@@ -72,7 +75,15 @@ function useTransaction(tx: object) {
   prismaMock.$transaction.mockImplementation(async (callback: (client: object) => Promise<unknown>) => callback(tx));
 }
 
+function usePermissions(...permissions: string[]) {
+  prismaMock.user.findFirst.mockResolvedValue({
+    role: { permisos: permissions.map((codigo) => ({ permiso: { codigo } })) }
+  });
+}
+
 beforeEach(() => {
+  prismaMock.user.findFirst.mockReset();
+  usePermissions("cocina.gestionar", "operaciones.gestionar");
   prismaMock.$transaction.mockReset();
   prismaMock.mesa.findUnique.mockReset();
   prismaMock.mesa.create.mockReset();
@@ -124,6 +135,93 @@ function kitchenTransaction(currentCode: string) {
   useTransaction(tx);
   return tx;
 }
+
+describe("permisos para modificar pedidos", () => {
+  const cocina = "cocina.gestionar";
+  const operaciones = "operaciones.gestionar";
+
+  it.each(["missing", "invalid"] as const)("rechaza sesión %s sin consultar permisos ni tocar el pedido", async (session) => {
+    const response = await changeKitchenStatus(request({ estadoCocina: "Entregado" }, session), params(10));
+    expect(response.status).toBe(401);
+    expect(prismaMock.user.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("rechaza una sesión sin permisos operativos o de cocina", async () => {
+    prismaMock.user.findFirst.mockResolvedValue(null);
+    const response = await changeKitchenStatus(request({ estadoCocina: "Entregado" }), params(10));
+    expect(response.status).toBe(403);
+    expect(prismaMock.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 7, estado: { permiteAcceso: true }, role: { permisos: { some: {
+        permiso: { codigo: { in: [cocina, operaciones] } }
+      } } } }
+    }));
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [cocina, CODES.cocina.pendiente, "En PREPARACION", CODES.cocina.enPreparacion],
+    [cocina, CODES.cocina.enPreparacion, "Listo", CODES.cocina.listo],
+    [operaciones, CODES.cocina.listo, "Entregado", CODES.cocina.entregado],
+  ])("acepta la acción de %s de %s a %s", async (permission, from, target, to) => {
+    usePermissions(permission);
+    const tx = kitchenTransaction(from);
+    const response = await changeKitchenStatus(request({ estadoCocina: target, estadoCocinaEsperado: from,
+      revisionContenidoEsperada: 0 }), params(10));
+    expect(response.status).toBe(200);
+    expect(tx.pedido.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ estadoCocinaId: kitchen(to).id })
+    }));
+  });
+
+  it.each([
+    [operaciones, CODES.cocina.pendiente, "En preparacion"],
+    [operaciones, CODES.cocina.enPreparacion, CODES.cocina.listo],
+    [cocina, CODES.cocina.listo, " ENTREGADO "],
+    [cocina, CODES.cocina.entregado, CODES.cocina.entregado],
+  ])("rechaza la acción cruzada de %s de %s a %s", async (permission, from, target) => {
+    usePermissions(permission);
+    const tx = kitchenTransaction(from);
+    const response = await changeKitchenStatus(request({ estadoCocina: target, estadoCocinaEsperado: from,
+      revisionContenidoEsperada: 0, permisos: [cocina, operaciones] }), params(10));
+    expect(response.status).toBe(403);
+    expect(tx.pedido.update).not.toHaveBeenCalled();
+  });
+
+  it("un permiso correcto no habilita saltos de estado", async () => {
+    usePermissions(operaciones);
+    const tx = kitchenTransaction(CODES.cocina.pendiente);
+    const response = await changeKitchenStatus(request({ estadoCocina: "Entregado",
+      estadoCocinaEsperado: CODES.cocina.pendiente }), params(10));
+    expect(response.status).toBe(400);
+    expect(tx.pedido.update).not.toHaveBeenCalled();
+  });
+
+  it("solo Cocina puede editar la estimación durante la preparación", async () => {
+    const tx = kitchenTransaction(CODES.cocina.enPreparacion);
+    const data = { estadoCocina: "En preparacion", estadoCocinaEsperado: "En preparacion",
+      preparacionEstimadaMinutos: 25, preparacionEstimadaMinutosEsperados: null };
+    usePermissions(operaciones);
+    expect((await changeKitchenStatus(request(data), params(10))).status).toBe(403);
+    expect(tx.pedido.update).not.toHaveBeenCalled();
+    usePermissions(cocina);
+    expect((await changeKitchenStatus(request(data), params(10))).status).toBe(200);
+    expect(tx.pedido.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ preparacionEstimadaMinutos: 25 }),
+    }));
+  });
+
+  it("una estimación de cocina y una nota de salón no amplían los permisos en una solicitud mixta", async () => {
+    usePermissions(operaciones);
+    const delivery = request({ estadoCocina: "Entregado", estadoCocinaEsperado: "Listo",
+      preparacionEstimadaMinutos: 20 });
+    expect((await changeKitchenStatus(delivery, params(10))).status).toBe(403);
+    usePermissions(cocina);
+    const preparation = request({ estadoCocina: "En preparacion", estadoCocinaEsperado: "Pendiente", observacion: "Nota" });
+    expect((await changeKitchenStatus(preparation, params(10))).status).toBe(403);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+});
 
 describe("estados de cocina y estado esperado", () => {
   it.each([
@@ -669,7 +767,7 @@ describe("consumos de la atención vigente", () => {
       ]) }
     };
     useTransaction(tx);
-    const response = await getConsumos({ nextUrl: new URL("http://localhost/api/consumos?mesaId=1") } as NextRequest);
+    const response = await getConsumos(getRequest("/api/consumos?mesaId=1"));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ total: 350, mesa: { pedidos: [{ id: 10 }, { id: 11 }] } });
     expect(tx.pedido.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -685,7 +783,7 @@ describe("consumos de la atención vigente", () => {
       pedido: { findMany: vi.fn() }
     };
     useTransaction(tx);
-    const response = await getConsumos({ nextUrl: new URL("http://localhost/api/consumos?mesaId=1") } as NextRequest);
+    const response = await getConsumos(getRequest("/api/consumos?mesaId=1"));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ total: 0, mesa: { pedidos: [] } });
     expect(tx.pedido.findMany).not.toHaveBeenCalled();
@@ -979,7 +1077,7 @@ describe("OrderService", () => {
       usuario: { id: 7, nombre: "Ana", apellido: "Perez", usuario: "ana" },
       items: [{ id: 50, estado: { esAnulado: false }, motivoAnulacion: null, motivoAnulacionDetalle: null, producto: { id: 5, nombre: "Producto" } }]
     }]);
-    const requestWithQuery = { nextUrl: new URL("http://localhost/api/pedidos?mesaId=1") } as NextRequest;
+    const requestWithQuery = getRequest("/api/pedidos?mesaId=1");
 
     const response = await listPedidos(requestWithQuery);
     expect(response.status).toBe(200);
@@ -1005,8 +1103,8 @@ describe("OrderService", () => {
       { ...current, id: 11, atencionToken: tableToken },
       { ...current, id: 12, atencionToken: null }
     ]);
-    const forTable = await listPedidos({ nextUrl: new URL("http://localhost/api/pedidos?mesaId=1") } as NextRequest);
-    const global = await listPedidos({ nextUrl: new URL("http://localhost/api/pedidos") } as NextRequest);
+    const forTable = await listPedidos(getRequest("/api/pedidos?mesaId=1"));
+    const global = await listPedidos(getRequest("/api/pedidos"));
     expect((await forTable.json()).map((pedido: { id: number }) => pedido.id)).toEqual([10]);
     expect((await global.json()).map((pedido: { id: number }) => pedido.id)).toEqual([10]);
   });
@@ -1038,7 +1136,7 @@ describe("OrderService", () => {
     [CODES.cocina.listo, CODES.cocina.entregado]
   ])("permite la transicion %s -> %s", async (from, to) => {
     const tx = kitchenTransaction(from);
-    const result = await orderService.update(10, { estadoCocina: to, estadoCocinaEsperado: from,
+    const result = await updateWithAllPermissions(10, { estadoCocina: to, estadoCocinaEsperado: from,
       atencionToken: orderToken, ...(to === CODES.cocina.listo ? { revisionContenidoEsperada: 0 } : {}) });
     expect(result).toHaveProperty("updated");
     expect(tx.pedido.update).toHaveBeenCalledWith(expect.objectContaining({
@@ -1048,7 +1146,7 @@ describe("OrderService", () => {
 
   it("guarda la estimación y el inicio en la misma transición a preparación", async () => {
     const tx = kitchenTransaction(CODES.cocina.pendiente);
-    const result = await orderService.update(10, { atencionToken: orderToken,
+    const result = await updateWithAllPermissions(10, { atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente,
       preparacionEstimadaMinutos: 20 });
     expect(result).toHaveProperty("updated");
@@ -1060,7 +1158,7 @@ describe("OrderService", () => {
 
   it.each([4, 61, 10.5, "20"])('rechaza estimación inválida %s', async (minutes) => {
     const tx = kitchenTransaction(CODES.cocina.pendiente);
-    const result = await orderService.update(10, { atencionToken: orderToken,
+    const result = await updateWithAllPermissions(10, { atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente,
       preparacionEstimadaMinutos: minutes });
     expect(result).toMatchObject({ status: 400 });
@@ -1069,17 +1167,17 @@ describe("OrderService", () => {
 
   it("permite editar el tiempo sin reiniciar el reloj y rechaza un cambio desde una vista vieja", async () => {
     const tx = kitchenTransaction(CODES.cocina.pendiente);
-    const start = await orderService.update(10, { atencionToken: orderToken,
+    const start = await updateWithAllPermissions(10, { atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente,
       preparacionEstimadaMinutos: 15 });
     const originalStart = (start as { updated: { preparacionIniciadaEn: Date } }).updated.preparacionIniciadaEn;
-    const change = await orderService.update(10, { atencionToken: orderToken,
+    const change = await updateWithAllPermissions(10, { atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.enPreparacion,
       preparacionEstimadaMinutos: 30, preparacionEstimadaMinutosEsperados: 15 });
     expect(change).toHaveProperty("updated");
     expect(tx.pedido.update.mock.calls[1][0].data).not.toHaveProperty("preparacionIniciadaEn");
     expect((change as { updated: { preparacionIniciadaEn: Date } }).updated.preparacionIniciadaEn).toEqual(originalStart);
-    const stale = await orderService.update(10, { atencionToken: orderToken,
+    const stale = await updateWithAllPermissions(10, { atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.enPreparacion,
       preparacionEstimadaMinutos: 20, preparacionEstimadaMinutosEsperados: 15 });
     expect(stale).toMatchObject({ status: 409 });
@@ -1097,7 +1195,7 @@ describe("OrderService", () => {
     const input = (minutes: number) => ({ atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente,
       preparacionEstimadaMinutos: minutes });
-    const [first, second] = await Promise.all([orderService.update(10, input(20)), orderService.update(10, input(30))]);
+    const [first, second] = await Promise.all([updateWithAllPermissions(10, input(20)), updateWithAllPermissions(10, input(30))]);
     expect(first).toHaveProperty("updated");
     expect(second).toMatchObject({ status: 409 });
     expect(tx.pedido.update).toHaveBeenCalledTimes(1);
@@ -1106,10 +1204,10 @@ describe("OrderService", () => {
 
   it("detiene la preparación al marcar Listo y no altera su inicio", async () => {
     const tx = kitchenTransaction(CODES.cocina.pendiente);
-    await orderService.update(10, { atencionToken: orderToken,
+    await updateWithAllPermissions(10, { atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente,
       preparacionEstimadaMinutos: 10 });
-    const result = await orderService.update(10, { atencionToken: orderToken,
+    const result = await updateWithAllPermissions(10, { atencionToken: orderToken,
       estadoCocina: CODES.cocina.listo, estadoCocinaEsperado: CODES.cocina.enPreparacion,
       revisionContenidoEsperada: 0 });
     expect(tx.pedido.update.mock.calls[1][0].data).toHaveProperty("preparacionFinalizadaEn", expect.any(Date));
@@ -1119,7 +1217,7 @@ describe("OrderService", () => {
 
   it("rechaza una transicion de cocina invalida", async () => {
     const tx = kitchenTransaction(CODES.cocina.pendiente);
-    const result = await orderService.update(10, {
+    const result = await updateWithAllPermissions(10, {
       atencionToken: orderToken,
       estadoCocina: CODES.cocina.listo,
       estadoCocinaEsperado: CODES.cocina.pendiente
@@ -1130,7 +1228,7 @@ describe("OrderService", () => {
 
   it("rechaza con 409 una vista de cocina desactualizada", async () => {
     const tx = kitchenTransaction(CODES.cocina.enPreparacion);
-    const result = await orderService.update(10, {
+    const result = await updateWithAllPermissions(10, {
       atencionToken: orderToken,
       estadoCocina: CODES.cocina.listo,
       estadoCocinaEsperado: CODES.cocina.pendiente
@@ -1141,19 +1239,19 @@ describe("OrderService", () => {
 
   it("edita solo observaciones sin exigir estado de cocina esperado", async () => {
     const tx = kitchenTransaction(CODES.cocina.pendiente);
-    const result = await orderService.update(10, { observacion: "Sin sal", atencionToken: orderToken });
+    const result = await updateWithAllPermissions(10, { observacion: "Sin sal", atencionToken: orderToken });
     expect(result).toHaveProperty("updated");
     expect(tx.pedido.update).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ observacion: "Sin sal", revisionContenido: { increment: 1 } })
     }));
-    await orderService.update(10, { observacion: "Sin sal", atencionToken: orderToken });
+    await updateWithAllPermissions(10, { observacion: "Sin sal", atencionToken: orderToken });
     expect(tx.pedido.update.mock.calls[1][0].data).not.toHaveProperty("revisionContenido");
   });
 
   it("no cambia cocina cuando el pedido ya pertenece a una cuenta cerrada", async () => {
     const tx = kitchenTransaction(CODES.cocina.pendiente);
     tx.cuentaDetalle.findFirst.mockResolvedValue({ id: 99 });
-    const result = await orderService.update(10, {
+    const result = await updateWithAllPermissions(10, {
       atencionToken: orderToken,
       estadoCocina: CODES.cocina.enPreparacion,
       estadoCocinaEsperado: CODES.cocina.pendiente

@@ -6,6 +6,8 @@ import { CODES } from "../../src/lib/normalized";
 import { orderService } from "../../src/modules/orders/order.service";
 import { tableService } from "../../src/modules/tables/table.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "127.0.0.1" || target.port !== "55432" ||
     target.username !== "bvm_test" || target.pathname !== "/bvm_kitchen_revision_20261028") {
@@ -35,7 +37,7 @@ async function main() {
         atencionToken: token, solicitudId: randomUUID(), items: [{ productoId: product.id, cantidad: 1 }] });
       assert.ok("pedido" in result && result.pedido);
       assert.equal(result.pedido.revisionContenido, 0);
-      const preparing = await orderService.update(result.pedido.id, {
+      const preparing = await updateWithAllPermissions(result.pedido.id, {
         atencionToken: token, estadoCocina: CODES.cocina.enPreparacion, estadoCocinaEsperado: CODES.cocina.pendiente
       });
       assert.ok("updated" in preparing);
@@ -66,7 +68,7 @@ async function main() {
       }, { timeout: 10000 });
       await acquired;
       const solicitudId = randomUUID();
-      const kitchen = () => orderService.update(fixture.pedidoId, { atencionToken: fixture.token,
+      const kitchen = () => updateWithAllPermissions(fixture.pedidoId, { atencionToken: fixture.token,
         estadoCocina: CODES.cocina.listo, estadoCocinaEsperado: CODES.cocina.enPreparacion,
         revisionContenidoEsperada: 0 });
       const waiter = () => orderService.addItem(fixture.pedidoId, { atencionToken: fixture.token,
@@ -106,7 +108,7 @@ async function main() {
     assert.equal(waiterFirst.items, 2);
     assert.equal(waiterFirst.newItemCount, 1);
     assert.equal(waiterFirst.kitchenState, CODES.cocina.enPreparacion);
-    const reviewed = await orderService.update(waiterFirst.fixture.pedidoId, {
+    const reviewed = await updateWithAllPermissions(waiterFirst.fixture.pedidoId, {
       atencionToken: waiterFirst.fixture.token, estadoCocina: CODES.cocina.listo,
       estadoCocinaEsperado: CODES.cocina.enPreparacion, revisionContenidoEsperada: 1
     });
@@ -117,7 +119,7 @@ async function main() {
     assert.ok("updated" in cancelled);
     const cancelledRevision = await db.pedido.findUniqueOrThrow({ where: { id: cancelledFixture.pedidoId } });
     assert.equal(cancelledRevision.revisionContenido, 1);
-    const staleAfterCancel = await orderService.update(cancelledFixture.pedidoId, {
+    const staleAfterCancel = await updateWithAllPermissions(cancelledFixture.pedidoId, {
       atencionToken: cancelledFixture.token, estadoCocina: CODES.cocina.listo,
       estadoCocinaEsperado: CODES.cocina.enPreparacion, revisionContenidoEsperada: 0
     });

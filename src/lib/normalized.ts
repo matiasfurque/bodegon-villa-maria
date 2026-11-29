@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { kitchenCodes } from "@/modules/orders/kitchen-workflow";
 
 export const CODES = {
   usuario: {
@@ -39,12 +40,7 @@ export const CODES = {
     sinStock: "MOTIVO_SIN_STOCK",
     otro: "MOTIVO_OTRO"
   },
-  cocina: {
-    pendiente: "COCINA_PENDIENTE",
-    enPreparacion: "COCINA_EN_PREPARACION",
-    listo: "COCINA_LISTO",
-    entregado: "COCINA_ENTREGADO"
-  },
+  cocina: kitchenCodes,
   pago: {
     efectivo: "PAGO_EFECTIVO",
     activo: "METODO_PAGO_ACTIVO",

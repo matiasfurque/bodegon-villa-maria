@@ -34,14 +34,23 @@ export async function requireAnyPermission(request: NextRequest, permissions: st
         }
       }
     },
-    select: { id: true }
+    select: {
+      role: {
+        select: {
+          permisos: {
+            where: { permiso: { codigo: { in: permissions } } },
+            select: { permiso: { select: { codigo: true } } }
+          }
+        }
+      }
+    }
   });
 
   if (!user) {
     return { error: json({ error: "No autorizado" }, 403) as NextResponse, session: auth.session };
   }
 
-  return auth;
+  return { ...auth, permissions: user.role.permisos.map(({ permiso }) => permiso.codigo) };
 }
 
 export function readNumber(value: FormDataEntryValue | null, fallback = 0) {

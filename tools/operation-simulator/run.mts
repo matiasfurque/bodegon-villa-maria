@@ -33,7 +33,7 @@ async function main() {
     return;
   }
 
-  const stop = resolve("STOP");
+  const stop = resolve(process.env.BVM_SIM_STOP_FILE ?? "STOP");
   const controller = new AbortController();
   const onInterrupt = () => controller.abort();
   process.on("SIGINT", onInterrupt);
@@ -52,14 +52,15 @@ async function main() {
     }
     const config = parseConfig(input, process.env);
     if (values.inspect) {
-      const { previewOrigin, demoCredentials, withPreview, developmentOidcToken, PreviewAccessError } = await import("./browser.mts");
+      const { previewOrigin, resolveSimulatorDeployment, demoCredentials, withPreview, developmentOidcToken, PreviewAccessError } = await import("./browser.mts");
       const { inspectPreview } = await import("./operations.mts");
       const env = process.env;
       if (!env.BVM_SIM_ORIGIN || !env.BVM_SIM_VERIFIED_PREVIEW_ORIGIN) {
         throw new Error("Indicá el origen exacto y verificá primero que ese despliegue utilice Neon Preview.");
       }
 
-      const origin = previewOrigin(env.BVM_SIM_ORIGIN, env.BVM_SIM_VERIFIED_PREVIEW_ORIGIN, config.allowedTestOrigins);
+      previewOrigin(env.BVM_SIM_ORIGIN, env.BVM_SIM_VERIFIED_PREVIEW_ORIGIN, config.allowedTestOrigins);
+      const origin = await resolveSimulatorDeployment(env.BVM_SIM_EXPECTED_COMMIT ?? "");
       const credentials = demoCredentials(env);
       const token = developmentOidcToken(env);
       let stopReason = "";

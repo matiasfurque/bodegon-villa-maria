@@ -6,6 +6,8 @@ import { CODES } from "../../src/lib/normalized";
 import { tableService } from "../../src/modules/tables/table.service";
 import { orderService } from "../../src/modules/orders/order.service";
 
+const updateWithAllPermissions = orderService.update.bind(null, ["cocina.gestionar", "operaciones.gestionar"]);
+
 const target = new URL(process.env.DATABASE_URL || "");
 if (target.hostname !== "127.0.0.1" || target.port !== "55432" ||
     target.pathname !== "/bvm_attention_race_20261027" || target.username !== "bvm_test") {
@@ -62,20 +64,20 @@ async function main() {
     assert.ok("item" in added && added.item);
     assert.equal(await db.pedidoItem.count({ where: { pedidoId } }), 2);
 
-    requireConflict(await orderService.update(pedidoId, {
+    requireConflict(await updateWithAllPermissions(pedidoId, {
       estadoCocina: CODES.cocina.enPreparacion,
       estadoCocinaEsperado: CODES.cocina.pendiente,
       atencionToken: oldToken
     }));
     let current = await db.pedido.findUniqueOrThrow({ where: { id: pedidoId }, include: { estadoCocina: true } });
     assert.equal(current.estadoCocina.codigo, CODES.cocina.pendiente);
-    const prepared = await orderService.update(pedidoId, {
+    const prepared = await updateWithAllPermissions(pedidoId, {
       estadoCocina: CODES.cocina.enPreparacion,
       estadoCocinaEsperado: CODES.cocina.pendiente,
       atencionToken: token
     });
     assert.ok("updated" in prepared);
-    requireConflict(await orderService.update(pedidoId, {
+    requireConflict(await updateWithAllPermissions(pedidoId, {
       estadoCocina: CODES.cocina.listo,
       estadoCocinaEsperado: CODES.cocina.pendiente,
       atencionToken: token
@@ -104,14 +106,14 @@ async function main() {
         precioUnitario: product.precio, subtotal: product.precio }] }
     }, include: { items: true } });
     requireConflict(await orderService.addItem(historical.id, { productoId: product.id, atencionToken: token, solicitudId: randomUUID() }));
-    requireConflict(await orderService.update(historical.id, { observacion: "Sin sal", atencionToken: token }));
+    requireConflict(await updateWithAllPermissions(historical.id, { observacion: "Sin sal", atencionToken: token }));
     requireConflict(await orderService.cancelItem(historical.items[0].id, { motivo: "Otro", atencionToken: token }));
     assert.equal((await db.pedido.findUniqueOrThrow({ where: { id: historical.id } })).atencionToken, null);
 
     const nextToken = randomUUID();
     await db.mesa.update({ where: { id: mesaId }, data: { atencionToken: nextToken, revision: { increment: 1 } } });
-    requireConflict(await orderService.update(pedidoId, { observacion: "Viejo", atencionToken: token }));
-    requireConflict(await orderService.update(pedidoId, { observacion: "Nuevo", atencionToken: nextToken }));
+    requireConflict(await updateWithAllPermissions(pedidoId, { observacion: "Viejo", atencionToken: token }));
+    requireConflict(await updateWithAllPermissions(pedidoId, { observacion: "Nuevo", atencionToken: nextToken }));
     assert.equal((await db.pedido.findUniqueOrThrow({ where: { id: pedidoId } })).observacion, null);
 
     const evidence = { target: identity, mesaId, pedidoId, historicalPedidoId: historical.id,

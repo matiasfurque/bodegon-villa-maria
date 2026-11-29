@@ -6,18 +6,13 @@ import { setOperationLockTimeout } from "@/lib/transaction-lock";
 import { tableRepository } from "@/modules/tables/table.repository";
 import { orderRepository } from "./order.repository";
 import { DEFAULT_PREPARATION_ESTIMATE_MINUTES, validPreparationEstimate } from "./preparation-estimate";
+import { kitchenStatePermission, nextKitchenState } from "./kitchen-workflow";
 import type {
   AddOrderItemInput,
   CancelOrderItemInput,
   CreateOrderInput,
   UpdateOrderInput
 } from "./order.types";
-
-const nextKitchenStatus: Record<string, string> = {
-  [CODES.cocina.pendiente]: CODES.cocina.enPreparacion,
-  [CODES.cocina.enPreparacion]: CODES.cocina.listo,
-  [CODES.cocina.listo]: CODES.cocina.entregado
-};
 
 const transactionOptions = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 
@@ -160,7 +155,13 @@ export const orderService = {
     });
   },
 
-  update(pedidoId: number, data: UpdateOrderInput) {
+  update(permissions: readonly string[], pedidoId: number, data: UpdateOrderInput) {
+    if (data.observacion !== undefined && !permissions.includes("operaciones.gestionar")) {
+      return Promise.resolve({ error: "No autorizado para editar observaciones del pedido", status: 403 });
+    }
+    if (data.preparacionEstimadaMinutos !== undefined && !permissions.includes("cocina.gestionar")) {
+      return Promise.resolve({ error: "No autorizado para editar la estimación de cocina", status: 403 });
+    }
     return prisma.$transaction(async (tx) => {
       await setOperationLockTimeout(tx);
       const lockedMesa = await tableRepository.lockForOrder(tx, pedidoId);
@@ -172,6 +173,18 @@ export const orderService = {
       }
       const attentionError = checkOrderAttention(data.atencionToken, pedido.mesa.atencionToken, pedido.atencionToken);
       if (attentionError) return attentionError;
+
+      const requestedStatus = String(data.estadoCocina || "").trim();
+      const estadoCocina = data.estadoCocina
+        ? await orderRepository.findKitchenState(tx, requestedStatus)
+        : null;
+      if (data.estadoCocina && !estadoCocina) return { error: "Estado de cocina invalido", status: 400 };
+      if (estadoCocina) {
+        const permission = kitchenStatePermission(estadoCocina.codigo);
+        if (!permissions.includes(permission)) {
+          return { error: "No autorizado para cambiar el pedido a ese estado", status: 403 };
+        }
+      }
 
       if (data.estadoCocina) {
         const expectedStatus = String(data.estadoCocinaEsperado || "").trim();
@@ -193,13 +206,8 @@ export const orderService = {
       const cuentaCerrada = await orderRepository.findClosedAccountDetail(tx, pedidoId);
       if (cuentaCerrada) return { error: "Solo se pueden modificar pedidos activos", status: 400 };
 
-      const requestedStatus = String(data.estadoCocina || "").trim();
-      const estadoCocina = data.estadoCocina
-        ? await orderRepository.findKitchenState(tx, requestedStatus)
-        : null;
-      if (data.estadoCocina && !estadoCocina) return { error: "Estado de cocina invalido", status: 400 };
       if (estadoCocina && estadoCocina.codigo !== pedido.estadoCocina.codigo &&
-          nextKitchenStatus[pedido.estadoCocina.codigo] !== estadoCocina.codigo) {
+          nextKitchenState(pedido.estadoCocina.codigo) !== estadoCocina.codigo) {
         return { error: `No se puede pasar de ${pedido.estadoCocina.nombre} a ${estadoCocina.nombre}`, status: 400 };
       }
 
